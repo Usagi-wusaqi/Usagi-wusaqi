@@ -19,6 +19,7 @@ import {
   normalizeFullName,
   parseIsoTimestamp,
   parseToml,
+  repoOwnerFromUrl,
   serializeCache,
 } from "./generate_stats.js";
 import {
@@ -32,6 +33,7 @@ import {
   scopeSignature,
   summariesEqual,
 } from "./pipeline.js";
+import { syncReadme } from "./readme.js";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const CONFIG = fs.readFileSync(path.join(ROOT, "config.toml"), "utf8");
@@ -103,8 +105,41 @@ test("TOML 非法内容会抛错，由调用方回退默认配置", () => {
   assert.throws(() => parseToml('arr = [\n  "a",\n'));
 });
 
+test("origin 地址里的 owner 就是统计账号", () => {
+  // scp、https、ssh 三种写法都认；取不到就返回 null，由调用方报错
+  for (const remoteUrl of [
+    "git@github.com:octocat/hello-world.git",
+    "https://github.com/octocat/hello-world.git",
+    "ssh://git@github.com/octocat/hello-world.git",
+  ]) {
+    assert.equal(repoOwnerFromUrl(remoteUrl), "octocat");
+  }
+  assert.equal(repoOwnerFromUrl(""), null);
+  assert.equal(repoOwnerFromUrl("   "), null);
+});
+
+test("README 里的徽章地址跟着仓库主人走，文案不动", () => {
+  const text = [
+    '<img src="https://usagi-wusaqi.github.io/Usagi-wusaqi/contributions.svg"/>',
+    '<img src="https://visitor-badge.laobi.icu/badge?page_id=Usagi-wusaqi.Usagi-wusaqi&logo=github"/>',
+    '<img src="https://streak-stats.demolab.com?user=Usagi-wusaqi&hide_border=false"/>',
+    '<img src="https://github-stats-extended.vercel.app/api?username=Usagi-wusaqi&show_icons=true"/>',
+    "正文里提到 Usagi-wusaqi 不该被改",
+  ].join("\n");
+
+  const updated = syncReadme(text, "octocat/Hello-World");
+  assert.ok(updated.includes("https://octocat.github.io/Hello-World/contributions.svg"));
+  assert.ok(updated.includes("page_id=octocat.Hello-World&logo=github"));
+  assert.ok(updated.includes("?user=octocat&hide_border=false"));
+  assert.ok(updated.includes("?username=octocat&show_icons=true"));
+  assert.ok(updated.includes("正文里提到 Usagi-wusaqi 不该被改"));
+  // 已经一致时不再返回内容，调用方据此跳过写文件
+  assert.equal(syncReadme(updated, "octocat/Hello-World"), null);
+  assert.equal(syncReadme(text, ""), null);
+});
+
 test("卡片 SVG 的列位置与指标格式", () => {
-  const app = new App("Usagi-wusaqi", "token");
+  const app = new App("octocat", "token");
   const svg = generateContributionsSvg(
     app,
     {
@@ -114,7 +149,7 @@ test("卡片 SVG 的列位置与指标格式", () => {
       total_images: 42,
       latest_commit_timestamp: "2026-11-16T08:00:00+08:00",
     },
-    "Usagi-wusaqi",
+    "octocat",
   );
 
   assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="200"'));
@@ -130,7 +165,7 @@ test("卡片 SVG 的列位置与指标格式", () => {
 });
 
 test("没有自定义标题时按账号生成标题", () => {
-  const app = new App("Usagi-wusaqi", "token");
+  const app = new App("octocat", "token");
   // 走 custom_title 为空的回退分支
   app.svg.custom_title = null;
   const stats = {
@@ -140,11 +175,11 @@ test("没有自定义标题时按账号生成标题", () => {
     total_images: 0,
     latest_commit_timestamp: "",
   };
-  const svg = generateContributionsSvg(app, stats, "usagi");
-  assert.ok(svg.includes("usagi&apos;s Code Contributions"));
+  const svg = generateContributionsSvg(app, stats, "octocat");
+  assert.ok(svg.includes("octocat&apos;s Code Contributions"));
 
-  const plural = generateContributionsSvg(app, stats, "usagis");
-  assert.ok(plural.includes("usagis&apos; Code Contributions"));
+  const plural = generateContributionsSvg(app, stats, "octocats");
+  assert.ok(plural.includes("octocats&apos; Code Contributions"));
 });
 
 test("缓存序列化可往返，metadata 与仓库分组原样读回", () => {
@@ -155,7 +190,7 @@ test("缓存序列化可往返，metadata 与仓库分组原样读回", () => {
     total_images: 1,
     latest_commit_timestamp: "2026-11-16T10:00:00+08:00",
     repo_id: "123",
-    full_name: "Usagi-wusaqi/API-Detector",
+    full_name: "octocat/API-Detector",
   };
   const data = new Map([
     [
@@ -167,7 +202,7 @@ test("缓存序列化可往返，metadata 与仓库分组原样读回", () => {
           additions: 10,
           deletions: 2,
           images: 0,
-          url: "https://github.com/Usagi-wusaqi/API-Detector/commit/aaa",
+          url: "https://github.com/octocat/API-Detector/commit/aaa",
         },
         {
           timestamp: "2026-11-16T10:00:00+08:00",
@@ -175,7 +210,7 @@ test("缓存序列化可往返，metadata 与仓库分组原样读回", () => {
           additions: 90,
           deletions: 18,
           images: 1,
-          url: "https://github.com/Usagi-wusaqi/API-Detector/commit/bbb",
+          url: "https://github.com/octocat/API-Detector/commit/bbb",
         },
       ],
     ],
@@ -430,6 +465,12 @@ function repoOf(full, extra = {}) {
 test("仓库名归一化：接受 owner/name、完整地址与 .git 后缀", () => {
   assert.equal(normalizeFullName("o/r"), "o/r");
   assert.equal(normalizeFullName("https://github.com/o/r.git"), "o/r");
+  // 与 repoOwnerFromUrl 一样认 scp 形式的仓库地址
+  assert.equal(normalizeFullName("git@github.com:o/r.git"), "o/r");
+  // ssh:// 协议也是仓库地址，ORIGIN 用它克隆时 readme 脚本要能读懂
+  assert.equal(normalizeFullName("ssh://git@github.com/o/r.git"), "o/r");
+  assert.equal(normalizeFullName("https://github.com/o/r"), "o/r");
+  // 本地默认使用 ssh，缺了这条 readme 脚本会报「读不到仓库主人」
   assert.equal(normalizeFullName("  github.com/o/r/  "), "o/r");
   assert.equal(normalizeFullName("r"), "");
   assert.equal(normalizeFullName(""), "");
