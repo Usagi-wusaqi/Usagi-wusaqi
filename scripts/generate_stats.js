@@ -10,12 +10,13 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { aggregateStatsFromCache, cleanStaleCache, loadCache, serializeCache } from "./lib/cache.js";
-import { App, getDefaultFromReadme, parseToml } from "./lib/config.js";
+import { App, parseToml } from "./lib/config.js";
 import { DEFAULT_CONCURRENCY, DEFAULT_SEPARATOR_LENGTH, GREEN, NC, PROJECT_ROOT, RED, YELLOW, formatNumber, intOf, parseIsoTimestamp, printColor, printSeparator, shortPath } from "./lib/format.js";
+import { originRemote } from "./lib/git.js";
 import { confirmIncludedRepos, discoverRepos, discoverScopeRepos, fetchAccountEmails, getUpstreamRepo, mergeRepos } from "./lib/github.js";
 import { ApiError } from "./lib/http.js";
 import { processRepos } from "./lib/process.js";
-import { normalizeFullName } from "./lib/repo.js";
+import { normalizeFullName, repoOwnerFromUrl } from "./lib/repo.js";
 import { generateContributionsSvg, saveContributionsSvg } from "./lib/svg.js";
 
 export function printHelp() {
@@ -42,13 +43,13 @@ export async function run() {
     }
   }
 
-  let originUsername = process.env.ORIGIN_USERNAME ?? "";
+  // 统计对象就是这个仓库的主人，地址直接从 origin 取，不落配置
+  const originUsername = repoOwnerFromUrl(originRemote()) ?? "";
   const token = process.env.GH_TOKEN ?? "";
 
-  const readmePath = path.join(PROJECT_ROOT, "README.md");
   if (!originUsername) {
-    originUsername =
-      getDefaultFromReadme(readmePath, "ORIGIN_USERNAME") ?? "";
+    printColor("❌ 读不到仓库主人，检查本仓库的 origin 是否指向 GitHub 仓库", RED);
+    return 1;
   }
 
   const app = new App(originUsername, token);
@@ -247,5 +248,6 @@ export {
   normalizeFullName,
   parseIsoTimestamp,
   parseToml,
+  repoOwnerFromUrl,
   serializeCache,
 };

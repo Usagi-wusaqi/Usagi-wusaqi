@@ -384,22 +384,3 @@ export class App {
     return path.join(this.cacheDir, `${repoName}.json`);
   }
 }
-
-/** 从 README.md 读取 `VAR = 值` 形式的默认值。 */
-export function getDefaultFromReadme(readmePath, varName) {
-  if (!fs.existsSync(readmePath)) {
-    return null;
-  }
-  const marker = `${varName} = `;
-  const text = fs.readFileSync(readmePath, "utf8");
-  for (const line of text.split("\n")) {
-    const pos = line.indexOf(marker);
-    if (pos >= 0) {
-      const value = line.slice(pos + marker.length).trim();
-      if (value) {
-        return value;
-      }
-    }
-  }
-  return null;
-}

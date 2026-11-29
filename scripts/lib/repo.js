@@ -3,12 +3,14 @@
  */
 
 export function repoOwnerFromUrl(repoUrl) {
-  const scheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/]+\/([^/]+)\//.exec(repoUrl);
-  if (scheme) {
-    return scheme[1];
+  const text = String(repoUrl ?? "").trim();
+  // scp 形式：git@github.com:owner/name.git，与带协议的地址解析方式不同
+  const scp = /^[^/@:]+@[^/:]+:([^/]+)\//.exec(text);
+  if (scp) {
+    return scp[1];
   }
-  const bare = /^([^/:]+)\//.exec(repoUrl);
-  return bare ? bare[1] : null;
+  const scheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/]+\/([^/]+)\//.exec(text);
+  return scheme ? scheme[1] : null;
 }
 
 export function upstreamOf(repo) {
@@ -27,6 +29,10 @@ export function upstreamOf(repo) {
 export function normalizeFullName(value) {
   const text = String(value ?? "")
     .trim()
+    // scp 形式与带协议的地址一样当作「仓库地址」接受，与 repoOwnerFromUrl 保持一致
+    .replace(/^[^/@:\s]+@[^/:\s]+:/, "")
+    // 任意协议（ssh://、git://、https://）都只留路径：scp 分支认不出 ssh://git@host/…
+    .replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/(?:[^/@\s]+@)?[^/\s]+\//, "")
     .replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\//i, "")
     .replace(/\.git$/i, "")
     .replace(/^\/+|\/+$/g, "");

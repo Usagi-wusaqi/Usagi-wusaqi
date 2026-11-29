@@ -2,12 +2,12 @@
  * git 子进程封装：克隆、取提交元数据、批量取 diff。
  */
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-import { FS, GIT_TIMEOUT_MS, GREEN, TS, YELLOW } from "./format.js";
+import { FS, GIT_TIMEOUT_MS, GREEN, PROJECT_ROOT, TS, YELLOW } from "./format.js";
 
 /** 全局 git 认证参数，由 setGitAuth 写入，所有 git 子进程共用。 */
 let gitAuthArgs = [];
@@ -28,6 +28,24 @@ export function setGitAuth(token) {
     "-c",
     `http.https://github.com/.extraheader=AUTHORIZATION: basic ${pair}`,
   ];
+}
+
+/**
+ * 读取本仓库 origin 的地址；取不到返回空串。
+ *
+ * 同步执行：结果只用来确定统计目标账号，不值得为它把整条启动链路改成异步。
+ */
+export function originRemote(cwd = PROJECT_ROOT) {
+  try {
+    return execFileSync("git", ["remote", "get-url", "origin"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    }).trim();
+  } catch {
+    return "";
+  }
 }
 
 /** 返回 { stdout, stderr, code }，失败原因交给调用方决定是否展示。 */
