@@ -41,6 +41,53 @@ const SYNC_INTERVAL = 10;
 
 const CAMO_PATTERN = /https:\/\/camo\.githubusercontent\.com\/[0-9a-f]+\/[0-9a-f]+/;
 
+/**
+ * 公开明细路径写成 `owner/repo.json`。只接受 GitHub 仓库名允许的字符，
+ * 挡掉路径穿越和意外文件；本地缓存文件名没有 owner 时按原样保留。
+ */
+function repoRel(value) {
+  let text = String(value ?? "").trim();
+  if (text.endsWith(".json")) {
+    text = text.slice(0, -5);
+  }
+  const slash = /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/.exec(text);
+  if (slash) {
+    return `${slash[1]}/${slash[2]}.json`;
+  }
+  if (/^[A-Za-z0-9._-]+$/.test(text) && !text.includes("__")) {
+    return `${text}.json`;
+  }
+  return null;
+}
+
+/** 索引与摘要里显示的明细名。 */
+function repoDisplay(name) {
+  return repoRel(name) ?? String(name);
+}
+
+/** 缓存目录里的明细文件（相对路径）；发现缓存与清单、汇总不算明细。 */
+function cacheFiles(dir) {
+  if (!fs.existsSync(dir)) {
+    return [];
+  }
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (entry.name === "scope") {
+        continue;
+      }
+      for (const child of cacheFiles(path.join(dir, entry.name))) {
+        out.push(`${entry.name}/${child}`);
+      }
+    } else if (entry.isFile() && entry.name.endsWith(".json")) {
+      if (entry.name !== MANIFEST && entry.name !== LATEST) {
+        out.push(entry.name);
+      }
+    }
+  }
+  return out.sort();
+}
+
 // 工作流按阶段把耗时秒数写进 $GITHUB_ENV，摘要据此列出各段用时
 const TIMING_PHASES = [
   ["SEC_CLONE", "取仓库克隆缓存"],
@@ -56,12 +103,13 @@ const INDEX_TEMPLATE = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>贡献统计</title>
+<title>公开贡献统计</title>
 <style>
   :root { color-scheme: light dark; }
   body { margin: 0 auto; max-width: 46rem; padding: 3rem 1.25rem;
          font: 16px/1.7 -apple-system, "Segoe UI", "Noto Sans CJK SC", sans-serif; }
   h1 { font-size: 1.35rem; margin: 0 0 1.5rem; }
+  h2 { font-size: 1.1rem; margin: 1.5rem 0 0.75rem; }
   img { max-width: 100%; height: auto; border: 1px solid #d0d7de; border-radius: 6px; }
   ul { padding-left: 1.2rem; }
   li { margin: 0.2rem 0; }
@@ -70,9 +118,11 @@ const INDEX_TEMPLATE = `<!DOCTYPE html>
 </style>
 </head>
 <body>
-<h1>贡献统计</h1>
+<h1>公开贡献统计</h1>
 <p><img src="contributions.svg" alt="贡献卡片"></p>
-<p>明细清单：<a href="data/manifest.json"><code>data/manifest.json</code></a></p>
+<h2>公开仓库清单</h2>
+<p><a href="data/manifest.json"><code>data/manifest.json</code></a></p>
+<h2>公开仓库贡献明细</h2>
 <ul>
 __ITEMS__
 </ul>
@@ -279,23 +329,32 @@ async function cmdRestore() {
     console.log(
       `ℹ️  Pages 上暂无缓存清单，从空缓存开始全量统计（${exc.name}）`,
     );
-    emit({ restored: 0, failed: 0 });
+    emit({ restored: 0, failed: 0, failed_names: "" });
     return 0;
   }
 
   if (!Array.isArray(names)) {
     console.log("⚠️  缓存清单格式异常，从空缓存开始全量统计");
-    emit({ restored: 0, failed: 0 });
+    emit({ restored: 0, failed: 0, failed_names: "" });
     return 0;
   }
 
   let restored = 0;
   let failed = 0;
+  const failedNames = [];
   for (const name of names) {
-    if (typeof name !== "string" || name === MANIFEST) {
+    if (typeof name !== "string") {
       continue;
     }
-    if (!name.endsWith(".json") || name.includes("/") || name.includes("..")) {
+    // manifest、latest、scope.json 不是仓库明细，不能当成缓存恢复。
+    const rel = repoRel(name);
+    if (
+      !rel ||
+      rel === MANIFEST ||
+      rel === LATEST ||
+      rel === SCOPE_PUBLISHED ||
+      rel === "scope/index.json"
+    ) {
       continue;
     }
     let raw;
@@ -304,10 +363,12 @@ async function cmdRestore() {
       JSON.parse(raw.toString("utf8"));
     } catch {
       failed += 1;
-      console.log(`⚠️  ${name} 恢复失败，本次重新统计该仓库`);
+      failedNames.push(rel);
+      console.log(`⚠️  ${rel} 恢复失败，本次重新统计该仓库`);
       continue;
     }
-    fs.writeFileSync(path.join(CACHE_DIR, name), raw);
+    // 本地缓存仍按仓库名平铺，统计脚本靠它直接接续；公开路径单独在打包时生成
+    fs.writeFileSync(path.join(CACHE_DIR, path.basename(rel)), raw);
     restored += 1;
   }
 
@@ -342,7 +403,7 @@ async function cmdRestore() {
   }
 
   console.log(`✅ 从 Pages 恢复 ${restored} 份统计缓存（失败 ${failed}）`);
-  emit({ restored, failed });
+  emit({ restored, failed, failed_names: failedNames.join(",") });
   return 0;
 }
 
@@ -360,10 +421,10 @@ function escapeHtml(text) {
 
 function renderIndex(names) {
   const items = names
-    .map(
-      (name) =>
-        `  <li><a href="data/${escapeHtml(name)}">${escapeHtml(name)}</a></li>`,
-    )
+    .map((name) => {
+      const rel = repoRel(name) ?? String(name);
+      return `  <li><a href="data/${escapeHtml(rel)}">${escapeHtml(rel)}</a></li>`;
+    })
     .join("\n");
   return INDEX_TEMPLATE.replace("__ITEMS__", items);
 }
@@ -379,15 +440,23 @@ function cmdSite() {
   fs.copyFileSync(CARD, path.join(SITE_DIR, path.basename(CARD)));
 
   const names = [];
-  const sources = fs.existsSync(CACHE_DIR)
-    ? fs
-        .readdirSync(CACHE_DIR)
-        .filter((name) => name.endsWith(".json"))
-        .sort()
-    : [];
+  const sources = cacheFiles(CACHE_DIR);
   for (const name of sources) {
-    fs.copyFileSync(path.join(CACHE_DIR, name), path.join(dataDir, name));
-    names.push(name);
+    const file = path.join(CACHE_DIR, name);
+    let rel = repoRel(name);
+    try {
+      const meta = JSON.parse(fs.readFileSync(file, "utf8"));
+      rel = repoRel(meta?._metadata?.full_name) ?? rel;
+    } catch {
+      // 明细坏了也照旧发布，打包阶段不替统计脚本判断数据好坏
+    }
+    if (!rel) {
+      continue;
+    }
+    const target = path.join(dataDir, rel);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(file, target);
+    names.push(rel);
   }
   if (!names.length) {
     console.error("❌ 没有生成任何统计缓存，终止部署");
@@ -503,12 +572,7 @@ async function cmdPurge() {
 
 /** 从缓存明细算出本次最终汇总；结果随产物发布，下次直接取它对比，不必重新解析明细。 */
 function buildSummary(dir) {
-  const files = fs.existsSync(dir)
-    ? fs
-        .readdirSync(dir)
-        .filter((name) => name.endsWith(".json"))
-        .sort()
-    : [];
+  const files = cacheFiles(dir);
   const summary = {
     repo_count: files.length,
     total_commits: 0,
@@ -540,7 +604,7 @@ function buildSummary(dir) {
     if (item.latest > summary.latest_commit_timestamp) {
       summary.latest_commit_timestamp = item.latest;
     }
-    summary.repos[name] = item;
+    summary.repos[repoRel(info.full_name) ?? repoRel(name) ?? name] = item;
   }
   return summary;
 }
@@ -557,11 +621,6 @@ function readSummary(file) {
 
 function formatDelta(value) {
   return `${value > 0 ? "+" : value < 0 ? "-" : ""}${formatNumber(Math.abs(value))}`;
-}
-
-/** 明细文件名去掉 .json 就是仓库名。 */
-function repoLabel(name) {
-  return String(name).replace(/\.json$/, "");
 }
 
 /**
@@ -595,7 +654,7 @@ function describeRepoChange(before, after) {
 }
 
 /** 对比两次运行的最终汇总，只读数字对象，不碰明细。 */
-function describeChanges(previous, current, failedRestore = 0) {
+function describeChanges(previous, current, failedRestore = 0, failedNames = []) {
   if (!previous || !Object.keys(previous.repos).length) {
     return "- 首次运行或上次汇总不可用，暂无对比数据";
   }
@@ -626,10 +685,10 @@ function describeChanges(previous, current, failedRestore = 0) {
     lines.push(`- 最新提交：更新至 ${current.latest_commit_timestamp || "—"}`);
   }
   if (added.length) {
-    lines.push(`- 新增仓库：${added.map(repoLabel).join("、")}`);
+    lines.push(`- 新增仓库：${added.map(repoDisplay).join("、")}`);
   }
   if (removed.length) {
-    lines.push(`- 移除仓库：${removed.map(repoLabel).join("、")}`);
+    lines.push(`- 移除仓库：${removed.map(repoDisplay).join("、")}`);
   }
 
   const repoChanges = [];
@@ -640,7 +699,7 @@ function describeChanges(previous, current, failedRestore = 0) {
     }
     const text = describeRepoChange(before, current.repos[name]);
     if (text) {
-      repoChanges.push(`${repoLabel(name)}：${text}`);
+      repoChanges.push(`${repoDisplay(name)}：${text}`);
     }
   }
   if (repoChanges.length) {
@@ -651,7 +710,10 @@ function describeChanges(previous, current, failedRestore = 0) {
     lines.push("- 各项数据均无变化");
   }
   if (failedRestore > 0) {
-    lines.push(`- 注意：${failedRestore} 份缓存恢复失败，对比可能不完整`);
+    const names = failedNames.length
+      ? `（${failedNames.map(repoDisplay).join("、")}）`
+      : "";
+    lines.push(`- 注意：${failedRestore} 份缓存恢复失败${names}，对比可能不完整`);
   }
   return lines.join("\n");
 }
@@ -723,13 +785,21 @@ function cmdSummary() {
   lines.push(
     "## 数据变化",
     "",
-    describeChanges(previous, current, intOf(env("RESTORE_FAILED", "0"))),
+    describeChanges(
+      previous,
+      current,
+      intOf(env("RESTORE_FAILED", "0")),
+      env("RESTORE_FAILED_NAMES", "")
+        .split(",")
+        .map((name) => name.trim())
+        .filter(Boolean),
+    ),
     "",
   );
   if (page && (deployed || unchanged)) {
     lines.push(
-      `- 卡片：${page}/contributions.svg`,
-      `- 明细清单：${page}/data/manifest.json`,
+      `- 公开贡献统计：${page}/contributions.svg`,
+      `- 公开仓库清单：${page}/data/manifest.json`,
       "",
     );
   } else if (!deployed) {

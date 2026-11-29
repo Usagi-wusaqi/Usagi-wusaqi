@@ -243,10 +243,13 @@ test("时间戳解析对齐 ISO 8601 与时区", () => {
 });
 
 test("站点索引页列出明细链接", () => {
-  const html = renderIndex(["API-Detector.json", "Zenith.json"]);
-  assert.ok(html.includes('<li><a href="data/API-Detector.json">API-Detector.json</a></li>'));
-  assert.ok(html.includes('<li><a href="data/Zenith.json">Zenith.json</a></li>'));
+  const html = renderIndex(["alpha.json", "owner/repo.json"]);
+  assert.ok(html.includes('<li><a href="data/alpha.json">alpha.json</a></li>'));
+  assert.ok(html.includes('<li><a href="data/owner/repo.json">owner/repo.json</a></li>'));
   assert.ok(html.includes('<img src="contributions.svg"'));
+  assert.ok(html.includes("<h1>公开贡献统计</h1>"));
+  assert.ok(html.includes("<h2>公开仓库清单</h2>"));
+  assert.ok(html.includes("<h2>公开仓库贡献明细</h2>"));
 });
 
 test("manifest 与耗时格式", () => {
@@ -335,6 +338,10 @@ test("摘要对比：数据不变时明确说明", () => {
     describeChanges(snapshot(), snapshot(), 2),
     "- 各项数据均无变化\n- 注意：2 份缓存恢复失败，对比可能不完整",
   );
+  assert.equal(
+    describeChanges(snapshot(), snapshot(), 2, ["owner/repo.json"]),
+    "- 各项数据均无变化\n- 注意：2 份缓存恢复失败（owner/repo.json），对比可能不完整",
+  );
 });
 
 test("摘要对比：列出总量与仓库级变化", () => {
@@ -357,7 +364,7 @@ test("摘要对比：列出总量与仓库级变化", () => {
       "- 提交 +2，新增 +45 行 / 删除 -4 行，图片 +1",
       "- 最新提交：更新至 2026-11-17T09:00:00+08:00",
       "- 仓库明细：",
-      "  - API-Detector：提交 +2，新增 +45 行 / 删除 -4 行，最新提交时间更新",
+      "  - API-Detector.json：提交 +2，新增 +45 行 / 删除 -4 行，最新提交时间更新",
     ].join("\n"),
   );
 });
@@ -378,15 +385,16 @@ test("摘要对比：新增与移除的仓库分别说明", () => {
 
   assert.equal(
     describeChanges(before, after),
-    ["- 新增仓库：New", "- 移除仓库：Other"].join("\n"),
+    ["- 新增仓库：New.json", "- 移除仓库：Other.json"].join("\n"),
   );
 });
 
 test("buildSummary 汇总目录并跳过损坏的缓存", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usagi-stats-"));
   try {
+    fs.mkdirSync(path.join(dir, "owner"));
     fs.writeFileSync(
-      path.join(dir, "A.json"),
+      path.join(dir, "owner", "repo.json"),
       JSON.stringify({
         _metadata: {
           total_commits: 3,
@@ -394,6 +402,7 @@ test("buildSummary 汇总目录并跳过损坏的缓存", () => {
           total_deletions: 5,
           total_images: 1,
           latest_commit_timestamp: "2026-11-16T10:00:00+08:00",
+          full_name: "owner/repo",
         },
       }),
     );
@@ -407,7 +416,7 @@ test("buildSummary 汇总目录并跳过损坏的缓存", () => {
     assert.equal(summary.total_deletions, 5);
     assert.equal(summary.total_images, 1);
     assert.equal(summary.latest_commit_timestamp, "2026-11-16T10:00:00+08:00");
-    assert.deepEqual(Object.keys(summary.repos), ["A.json"]);
+    assert.deepEqual(Object.keys(summary.repos), ["owner/repo.json"]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

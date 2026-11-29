@@ -182,6 +182,7 @@ jobs:
           UNCHANGED: ${{ steps.prepare-site.outputs.unchanged }}
           RESTORED: ${{ steps.restore-cache.outputs.restored }}
           RESTORE_FAILED: ${{ steps.restore-cache.outputs.failed }}
+          RESTORE_FAILED_NAMES: ${{ steps.restore-cache.outputs.failed_names }}
           PURGE_RESULT: ${{ steps.purge.outputs.result }}
           PURGE_DETAIL: ${{ steps.purge.outputs.detail }}
         run: |
