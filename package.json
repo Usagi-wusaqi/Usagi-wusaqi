@@ -8,6 +8,7 @@
   },
   "scripts": {
     "lint": "node scripts/lint.js",
+    "readme": "node scripts/readme.js",
     "test": "node --test"
   }
 }
