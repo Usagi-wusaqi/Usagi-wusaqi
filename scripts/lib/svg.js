@@ -26,7 +26,7 @@ export function generateContributionsSvg(app, stats, displayName) {
   } else {
     const escaped = escapeHtml(displayName);
     const suffix = escaped.trimEnd().endsWith("s") ? "" : "s";
-    titleText = `${escaped}&apos;${suffix} Code Contributions`;
+    titleText = `${escaped}&apos;${suffix} Public Contributions`;
   }
 
   const width = intOf(svg.width, 1200);

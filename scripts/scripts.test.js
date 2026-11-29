@@ -42,7 +42,7 @@ test("TOML 子集解析覆盖实际用到的写法", () => {
   const config = parseToml(CONFIG);
   assert.equal(config.api.github_api_base, "https://api.github.com");
   assert.equal(config.api.per_page, 100);
-  assert.equal(config.svg.custom_title, "Code Contributions");
+  assert.equal(config.svg.custom_title, "Public Contributions");
   assert.equal(config.svg.layout.padding, 67);
   assert.equal(config.svg.layout.border_radius, 4.5);
   assert.equal(config.svg.font.family, "'Segoe UI', Ubuntu, Sans-Serif");
@@ -153,7 +153,7 @@ test("卡片 SVG 的列位置与指标格式", () => {
   );
 
   assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="200"'));
-  assert.ok(svg.includes('<text x="67" y="70" class="header">Code Contributions</text>'));
+  assert.ok(svg.includes('<text x="67" y="70" class="header">Public Contributions</text>'));
   assert.ok(svg.includes('translate(350, 120)'));
   assert.ok(svg.includes('translate(633, 120)'));
   assert.ok(svg.includes('translate(916, 120)'));
@@ -176,10 +176,10 @@ test("没有自定义标题时按账号生成标题", () => {
     latest_commit_timestamp: "",
   };
   const svg = generateContributionsSvg(app, stats, "octocat");
-  assert.ok(svg.includes("octocat&apos;s Code Contributions"));
+  assert.ok(svg.includes("octocat&apos;s Public Contributions"));
 
   const plural = generateContributionsSvg(app, stats, "octocats");
-  assert.ok(plural.includes("octocats&apos; Code Contributions"));
+  assert.ok(plural.includes("octocats&apos; Public Contributions"));
 });
 
 test("缓存序列化可往返，metadata 与仓库分组原样读回", () => {

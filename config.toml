@@ -32,7 +32,7 @@ exclude = []
 # ---- SVG 卡片 ----
 [svg]
 # 卡片标题文本（设为空字符串则不显示标题）
-custom_title = "Code Contributions"
+custom_title = "Public Contributions"
 # 标题颜色
 title_color = "#2f80ed"
 # 正文文字颜色
