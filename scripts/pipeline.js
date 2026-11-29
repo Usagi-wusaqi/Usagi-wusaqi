@@ -43,7 +43,7 @@ const CAMO_PATTERN = /https:\/\/camo\.githubusercontent\.com\/[0-9a-f]+\/[0-9a-f
 
 // 工作流按阶段把耗时秒数写进 $GITHUB_ENV，摘要据此列出各段用时
 const TIMING_PHASES = [
-  ["SEC_CLONE", "恢复仓库克隆缓存"],
+  ["SEC_CLONE", "取仓库克隆缓存"],
   ["SEC_RESTORE", "恢复统计缓存"],
   ["SEC_STATS", "统计脚本"],
   ["SEC_SITE", "打包站点"],

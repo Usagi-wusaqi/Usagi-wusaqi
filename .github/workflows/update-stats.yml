@@ -6,13 +6,11 @@ on:
     # 每天 23:59 北京时间 (UTC+8 → 15:59 UTC)
     - cron: '59 15 * * *'
 
-# 统计产物发布到 GitHub Pages，不向 main 写入任何提交
+# 统计产物发布到 GitHub Pages，不进仓库；main 上只会有 README 账号的自动改写
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
-  # 固定 key 的克隆缓存不可覆盖，保存前要先删旧条目
-  actions: write
 
 # 同一时间只保留一个实例：手动触发撞上定时任务时排队执行，
 # 避免两个运行同时部署或互相覆盖缓存
@@ -32,7 +30,7 @@ jobs:
 
     steps:
       # 检出代码仓库：统计脚本的 git 操作都作用于 temp_repos 下被统计的仓库，
-      # 本仓库只读 README 的配置默认值，不需要完整历史
+      # 本仓库只处理自己这几个文件，不需要完整历史
       - name: 检出代码仓库
         uses: actions/checkout@v6
         with:
@@ -44,38 +42,54 @@ jobs:
         with:
           node-version: "22"
 
+      # README 里的徽章地址必须带账号才能出图，而账号只跟着仓库主人走。
+      # 改动一生只有那么几次，值得让 CI 顺手做完：fork 后首次运行就自动对上
+      - name: 同步 README 里的账号
+        continue-on-error: true
+        run: |
+          node scripts/readme.js
+          if git diff --quiet README.md; then
+            echo "✅ README 里的账号已是最新"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "docs: README 账号跟随仓库主人" README.md
+          # 推送失败不阻断统计与部署，但要留一条看得见的警告：
+          # 静默吞掉的表现是 README 永远不改、卡片一直 404，而运行仍是绿的
+          if ! git push origin "HEAD:${{ github.ref_name }}"; then
+            echo "::warning::README 账号未能推回仓库，检查 Settings → Actions → Workflow permissions 是否为 Read and write"
+          fi
+
       # 配置 Pages（仓库设置里 Source 需选 GitHub Actions）
       - name: 配置 Pages
         uses: actions/configure-pages@v5
 
-      # 确定目标用户：上游仓库与额外发现的仓库都由统计脚本自行解析，
-      # 这里只需给出账号名，不必再查一次仓库元数据
-      - name: 确定目标用户
-        id: determine-users
+      # 统计目标账号由脚本从 origin 自行解析，这里只记录起始时间，供摘要算总耗时
+      - name: 记录起始时间
         run: |
-          echo "🔍 正在确定统计目标..."
+          echo "🚀 开始运行..."
           echo "T_START=$(date +%s)" >> $GITHUB_ENV
-
-          ORIGIN_USERNAME="${{ github.repository_owner }}"
-          echo "ORIGIN_USERNAME=$ORIGIN_USERNAME" >> $GITHUB_OUTPUT
-          # 下一步是 cache/restore，记下边界时间即可算出它的用时
+          # 下一步是取克隆缓存，记下边界时间即可算出它的用时
           echo "T_CACHE=$(date +%s)" >> $GITHUB_ENV
-          echo "✅ 目标用户: $ORIGIN_USERNAME"
 
-      # 恢复上次的仓库克隆，本次只需增量 fetch
-      - name: 恢复仓库克隆缓存
+      # 克隆每轮存一份新的：缓存条目写入后不可覆盖，想让快照等于本轮的最新状态，
+      # 只能换个 key 存。本轮 key 带运行号，必然落空，于是沿 restore-keys 捡最近的一份
+      # 当底座，补完增量再存成新的一份。旧条目不再被读取，由 GitHub 自行回收
+      - name: 取仓库克隆缓存
         uses: actions/cache/restore@v4
         with:
           path: temp_repos
-          # 固定 key：复用同一份克隆，不按 run_id 逐次累积缓存条目
-          key: stats-repos
+          key: stats-repos-${{ github.run_id }}-${{ github.run_attempt }}
+          # 不带末尾横线：顺带匹配改造前的固定 key `stats-repos`，上线后第一次接得上旧快照
+          restore-keys: stats-repos
 
       # 统计缓存由 Pages 托管：跑之前从站点拉回，跑完连同卡片一起部署
       - name: 从 Pages 恢复统计缓存
         id: restore-cache
         run: |
           start=$(date +%s)
-          # 本步开始到上一步结束之间只隔着 cache/restore
+          # 本步开始到上一步结束之间只隔着取缓存
           echo "SEC_CLONE=$(( start - ${T_CACHE:-$start} ))" >> $GITHUB_ENV
           node scripts/pipeline.js restore && rc=0 || rc=$?
           echo "SEC_RESTORE=$(( $(date +%s) - start ))" >> $GITHUB_ENV
@@ -86,20 +100,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EMAILS_TOKEN: ${{ secrets.EMAILS_TOKEN }}
-          ORIGIN_USERNAME: ${{ steps.determine-users.outputs.ORIGIN_USERNAME }}
         run: |
           echo "🚀 开始生成统计数据..."
-          echo "👤 目标用户: $ORIGIN_USERNAME"
           echo "📊 仓库: ${{ github.repository }}"
 
           # 验证环境变量
           if [ -z "$GH_TOKEN" ]; then
             echo "❌ 错误: GH_TOKEN 未设置"
-            exit 1
-          fi
-
-          if [ -z "$ORIGIN_USERNAME" ]; then
-            echo "❌ 错误: ORIGIN_USERNAME 未设置"
             exit 1
           fi
 
@@ -115,21 +122,14 @@ jobs:
 
           echo "✅ 统计数据生成成功"
 
-      # 保存本次克隆，供下次增量使用（仓库克隆不适合放 Pages，仍走 Actions 缓存）。
-      # 固定 key 无法覆盖写入，先删旧条目再存，避免每次运行都累积一份
-      - name: 删除旧的克隆缓存
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh cache delete stats-repos --repo "${{ github.repository }}" > /dev/null 2>&1 || true
-
+      # 每轮都存，存完这份就是本轮的最新状态。本轮硬失败（超时、配额耗尽）不存，
+      # 下一轮仍接上一份成功的快照
       - name: 保存仓库克隆缓存
-        if: always()
+        if: success()
         uses: actions/cache/save@v4
         with:
           path: temp_repos
-          key: stats-repos
+          key: stats-repos-${{ github.run_id }}-${{ github.run_attempt }}
 
       # 卡片 + 统计缓存一起托管，站点上都能直接打开查看
       - name: 准备 Pages 产物
@@ -176,7 +176,7 @@ jobs:
         if: always()
         env:
           EVENT_NAME: ${{ github.event_name }}
-          ORIGIN: ${{ steps.determine-users.outputs.ORIGIN_USERNAME }}
+          ORIGIN: ${{ github.repository_owner }}
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
           DEPLOY: ${{ steps.deployment.outcome }}
           UNCHANGED: ${{ steps.prepare-site.outputs.unchanged }}
