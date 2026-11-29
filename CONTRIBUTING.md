@@ -1,6 +1,6 @@
 # 主页与统计卡片
 
-`README.md` 由 GitHub 渲染成个人主页，其余文件实现一套自建的贡献统计：按账号汇总各仓库的提交，算出增删行数与图片数，生成一张 SVG 卡片和逐仓库明细，由 GitHub Actions 定时发布到 GitHub Pages。主页只引用一条固定的卡片地址，统计产物不进仓库。
+`README.md` 由 GitHub 渲染成个人主页，其余文件实现一套自建的贡献统计：按账号汇总各仓库的提交，算出增删行数与图片数，生成一张 SVG 卡片和逐仓库明细，由 GitHub Actions 定时发布到 GitHub Pages。主页只引用一条固定的卡片地址，统计产物不进仓库；仓库里唯一可能被 CI 自动改写的只有 README 里的徽章账号。
 
 主页上的访问计数、装饰图等图片来自外部服务，与本统计无关。
 
@@ -33,13 +33,14 @@
 
 ```text
 .
-├── README.md                        # 个人主页，人工维护
+├── README.md                        # 个人主页，徽章账号由脚本改写
 ├── config.toml                      # API、统计范围、SVG 样式与运行参数
 ├── package.json                     # ESM 声明与 npm 脚本，无第三方依赖
 ├── scripts/
 │   ├── generate_stats.js            # 入口
 │   ├── lib/                         # 按职责分层，只允许向下依赖
 │   ├── pipeline.js                  # 站点读写与运行摘要
+│   ├── readme.js                    # 按仓库主人改写 README 里的账号
 │   ├── lint.js                      # 对所有脚本做 node --check
 │   └── scripts.test.js              # 单元测试
 ├── .github/workflows/
@@ -139,7 +140,8 @@ GitHub Pages ← README 中的固定图片链接
 | --- | --- | --- |
 | `GH_TOKEN` | 调用 REST API 与克隆仓库 | 是 |
 | `EMAILS_TOKEN` | 读取账号邮箱、查询贡献清单，需 `user:email` 权限 | 是 |
-| `ORIGIN_USERNAME` | 统计目标账号 | 否，缺省时读 README 头部注释 |
+
+统计对象就是仓库主人：账号从本仓库的 `origin` 地址取，不写进任何文件，也不用配环境变量。fork 出去跑，统计的就是 fork 的主人；读不到 origin 就报错退出。
 
 需要 Node.js 20 及以上，无第三方依赖：
 
@@ -148,6 +150,7 @@ export GH_TOKEN=...
 export EMAILS_TOKEN=...
 node scripts/generate_stats.js                # 统计
 node scripts/generate_stats.js --clear-cache  # 清空缓存
+node scripts/readme.js                        # 按仓库主人改写 README 账号
 node scripts/generate_stats.js --help
 ```
 
@@ -155,18 +158,18 @@ node scripts/generate_stats.js --help
 
 1. Fork 本仓库，在 Settings → Pages 把发布来源设为 GitHub Actions。
 2. 配置 `EMAILS_TOKEN`，`GH_TOKEN` 由 Actions 注入。
-3. 把 README 的卡片链接换成自己的 Pages 地址。站点地址按仓库归属生成，无需改代码。
+3. README 不用改：首次运行会把徽章与卡片的账号换成你的并自动提交。这些地址必须带账号才能出图，GitHub 渲染时又读不了环境变量，只能落在文件里；想提前改就本地跑一次 `node scripts/readme.js`。
 
 ## 自动化与发布
 
-`update-stats.yml` 每天 23:59（北京时间）触发，也可手动运行。权限 `contents: read`、`pages: write`、`id-token: write`、`actions: write`；并发组 `update-stats` 同时只跑一个实例，新的排队而不取消在跑的；`ubuntu-latest` + Node.js 22，整体超时 40 分钟。
+`update-stats.yml` 每天 23:59（北京时间）触发，也可手动运行。权限 `contents: write`（提交 README 的账号改写）、`pages: write`、`id-token: write`；并发组 `update-stats` 同时只跑一个实例，新的排队而不取消在跑的；`ubuntu-latest` + Node.js 22，整体超时 40 分钟。
 
 执行顺序：
 
-1. 取仓库所有者作为目标用户名。
-2. 从 Actions 缓存恢复 `temp_repos/` 克隆，从 Pages 恢复统计缓存与上次汇总。
-3. 运行统计脚本，自身限时 25 分钟。
-4. 删除旧克隆缓存条目，保存本次克隆。
+1. 记录起始时间，供摘要算各阶段耗时。
+2. 按仓库主人同步 README 里的徽章账号，有改动就提交并推回当前分支。
+3. 取 `temp_repos/` 克隆缓存，从 Pages 恢复统计缓存与上次汇总。
+4. 运行统计脚本，自身限时 25 分钟。
 5. 打包 `_site/`，上传并部署 Pages。
 6. 确认站点已是本次产物后，清掉卡片的 camo 缓存。
 7. 写入运行摘要。
@@ -175,7 +178,7 @@ node scripts/generate_stats.js --help
 
 打包后若汇总与站点已发布的完全一致，上传、部署、清缓存一并跳过；名单有变化则不跳过，否则新发现的仓库存不下来，摘掉的失效仓库也会回来。
 
-**持久化。** `temp_repos/` 是本地 blobless 克隆，走 Actions 缓存的固定 key `stats-repos`，删了下次重克隆；固定 key 不能覆盖写，保存前先删旧条目。`stats_cache/*.json` 与 `scope/index.json` 发布到 Pages 的 `data/`，工作流从 `data/manifest.json` 逐份读回，失败重试三次。
+**持久化。** `temp_repos/` 是 blobless 克隆，每轮存成一份 `stats-repos-<运行号>` 的 Actions 缓存：先解压最近的一份当底座、补完增量，再存新的。缓存条目写入后不可覆盖，所以只能每轮换 key；旧条目不再被读取，由 GitHub 自行回收。`stats_cache/*.json` 与 `scope/index.json` 发布到 Pages 的 `data/`，工作流从 `data/manifest.json` 逐份读回，失败重试三次。
 
 每次打包把汇总写入 `data/latest.json`，下次直接读回对比，不必解析明细。摘要显示在运行页顶部，含汇总指标、缓存恢复、camo 状态与各阶段耗时。对比一行一个维度，删除记负，与卡片和 `git diff` 一致：
 
