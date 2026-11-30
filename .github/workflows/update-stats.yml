@@ -32,13 +32,13 @@ jobs:
       # 检出代码仓库：统计脚本的 git 操作都作用于 temp_repos 下被统计的仓库，
       # 本仓库只处理自己这几个文件，不需要完整历史
       - name: 检出代码仓库
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
       # 设置 Node
       - name: 设置 Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
 
@@ -63,7 +63,7 @@ jobs:
 
       # 配置 Pages（仓库设置里 Source 需选 GitHub Actions）
       - name: 配置 Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       # 统计目标账号由脚本从 origin 自行解析，这里只记录起始时间，供摘要算总耗时
       - name: 记录起始时间
@@ -77,7 +77,7 @@ jobs:
       # 只能换个 key 存。本轮 key 带运行号，必然落空，于是沿 restore-keys 捡最近的一份
       # 当底座，补完增量再存成新的一份。旧条目不再被读取，由 GitHub 自行回收
       - name: 取仓库克隆缓存
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: temp_repos
           key: stats-repos-${{ github.run_id }}-${{ github.run_attempt }}
@@ -126,7 +126,7 @@ jobs:
       # 下一轮仍接上一份成功的快照
       - name: 保存仓库克隆缓存
         if: success()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: temp_repos
           key: stats-repos-${{ github.run_id }}-${{ github.run_attempt }}
@@ -145,14 +145,14 @@ jobs:
       # 卡片字节没变时站点内容完全相同，跳过部署与清缓存，省下一分钟部署和最长五分钟轮询
       - name: 上传 Pages 产物
         if: steps.prepare-site.outputs.unchanged != 'true'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
       - name: 部署到 Pages
         id: deployment
         if: steps.prepare-site.outputs.unchanged != 'true'
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 
       # GitHub 的 camo 图片代理按源站 Cache-Control 缓存，Pages 固定 max-age=600。
       # 部署完成后清除该卡片的 camo 缓存，新访客即可取到本次生成的版本
